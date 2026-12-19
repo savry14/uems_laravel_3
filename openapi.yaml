@@ -1,0 +1,178 @@
+openapi: 3.0.3
+info:
+  title: NUM Events API
+  version: 2.0.0
+  description: Public REST API for manually managing NUM Events data. No authentication or bearer token is required.
+servers:
+  - url: http://127.0.0.1:8000/api
+paths:
+  /register:
+    post:
+      summary: Create a user
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RegisterRequest' } } } }
+      responses: { '201': { description: User created }, '422': { $ref: '#/components/responses/ValidationError' } }
+  /login:
+    post:
+      summary: Verify user email and password without issuing a token
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/LoginRequest' } } } }
+      responses: { '200': { description: Login successful }, '401': { description: Invalid credentials, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }, '422': { $ref: '#/components/responses/ValidationError' } }
+  /users:
+    get:
+      summary: List users
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+      responses: { '200': { description: Users retrieved } }
+    post:
+      summary: Create a user
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RegisterRequest' } } } }
+      responses: { '201': { description: User created }, '422': { $ref: '#/components/responses/ValidationError' } }
+  /users/{id}:
+    get:
+      summary: Retrieve a user
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses: { '200': { description: User retrieved }, '404': { $ref: '#/components/responses/NotFound' } }
+    put:
+      summary: Update a user by ID
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UpdateUserRequest' } } } }
+      responses: { '200': { description: User updated }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/ValidationError' } }
+    post:
+      summary: Update a user by ID (supports multipart/form-data profile_picture upload)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { multipart/form-data: { schema: { $ref: '#/components/schemas/UpdateUserRequest' } } } }
+      responses: { '200': { description: User updated }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/ValidationError' } }
+    delete:
+      summary: Delete a user by ID
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses: { '200': { description: User deleted }, '404': { $ref: '#/components/responses/NotFound' } }
+  /users/{id}/profile-picture:
+    post:
+      summary: Upload or replace a user profile picture (multipart/form-data)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, required: [profile_picture], properties: { profile_picture: { type: string, format: binary } } } } } }
+      responses: { '200': { description: Profile picture updated }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/ValidationError' } }
+    delete:
+      summary: Remove a user profile picture
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses: { '200': { description: Profile picture removed }, '404': { $ref: '#/components/responses/NotFound' } }
+  /media/{path}:
+    get:
+      summary: Serve stored public media files with CORS support
+      parameters: [{ name: path, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: Media file }, '404': { $ref: '#/components/responses/NotFound' } }
+  /events:
+    get:
+      summary: List events
+      parameters:
+        - { name: search, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: category, in: query, schema: { type: string, enum: [Workshop, Seminar, Sports, Others] } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses: { '200': { description: Paginated events }, '422': { $ref: '#/components/responses/ValidationError' } }
+    post:
+      summary: Create an event (supports multipart/form-data image upload)
+      requestBody: { required: true, content: { multipart/form-data: { schema: { $ref: '#/components/schemas/EventRequest' } } } }
+      responses: { '201': { description: Event created }, '422': { $ref: '#/components/responses/ValidationError' } }
+  /events/featured:
+    get:
+      summary: List up to five upcoming events ordered by registrations then start time
+      responses: { '200': { description: Featured events } }
+  /events/{id}:
+    get:
+      summary: Retrieve an event including registration count and available seats
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses: { '200': { description: Event retrieved }, '404': { $ref: '#/components/responses/NotFound' } }
+    post:
+      summary: Update an event (use POST with multipart/form-data when uploading a new image)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { multipart/form-data: { schema: { $ref: '#/components/schemas/EventRequest' } } } }
+      responses: { '200': { description: Event updated }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/ValidationError' } }
+    put:
+      summary: Update an event (without file upload)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/EventRequest' } } } }
+      responses: { '200': { description: Event updated }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/ValidationError' } }
+    delete:
+      summary: Delete an event and its related registrations
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses: { '200': { description: Event deleted }, '404': { $ref: '#/components/responses/NotFound' } }
+  /events/{id}/register:
+    post:
+      summary: Create or reactivate a registration for the submitted user ID
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UserIdRequest' } } } }
+      responses: { '201': { description: Registration created }, '200': { description: Registration reactivated }, '400': { description: Event has ended }, '404': { $ref: '#/components/responses/NotFound' }, '409': { description: Event is full or registration already active }, '422': { $ref: '#/components/responses/ValidationError' } }
+  /registrations:
+    get:
+      summary: List registrations (optionally filtered by user_id, event_id, status, or search)
+      parameters:
+        - { name: user_id, in: query, schema: { type: integer } }
+        - { name: event_id, in: query, schema: { type: integer } }
+        - { name: search, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: status, in: query, schema: { type: string, enum: [upcoming, completed, cancelled] } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses: { '200': { description: Paginated registrations }, '422': { $ref: '#/components/responses/ValidationError' } }
+    post:
+      summary: Create a registration directly
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DirectRegistrationRequest' } } } }
+      responses: { '201': { description: Registration created }, '400': { description: Event has ended }, '404': { $ref: '#/components/responses/NotFound' }, '409': { description: Event is full or duplicate registration }, '422': { $ref: '#/components/responses/ValidationError' } }
+  /registrations/{id}:
+    get:
+      summary: Retrieve a registration
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses: { '200': { description: Registration retrieved }, '404': { $ref: '#/components/responses/NotFound' } }
+    put:
+      summary: Update a registration
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DirectRegistrationRequest' } } } }
+      responses: { '200': { description: Registration updated }, '404': { $ref: '#/components/responses/NotFound' }, '409': { description: Duplicate or full event }, '422': { $ref: '#/components/responses/ValidationError' } }
+    delete:
+      summary: Delete a registration
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses: { '200': { description: Registration deleted }, '404': { $ref: '#/components/responses/NotFound' } }
+  /registrations/{id}/cancel:
+    patch:
+      summary: Cancel an upcoming registration when the submitted user ID matches its owner
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UserIdRequest' } } } }
+      responses: { '200': { description: Registration cancelled }, '400': { description: Registration is cancelled or event completed }, '403': { description: Submitted user does not own registration }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/ValidationError' } }
+components:
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+  schemas:
+    RegisterRequest:
+      type: object
+      required: [name, email, password, password_confirmation]
+      properties: { name: { type: string }, email: { type: string, format: email }, password: { type: string, format: password, minLength: 8 }, password_confirmation: { type: string, format: password } }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties: { email: { type: string, format: email }, password: { type: string, format: password } }
+    UpdateUserRequest:
+      type: object
+      required: [name, email]
+      properties: { name: { type: string }, email: { type: string, format: email }, password: { type: string, format: password, minLength: 8 }, password_confirmation: { type: string, format: password } }
+    EventRequest:
+      type: object
+      required: [title, category, description, date, start_time, end_time, location, seats]
+      properties: { title: { type: string }, category: { type: string, enum: [Workshop, Seminar, Sports, Others] }, description: { type: string }, image: { type: string, format: binary, nullable: true }, date: { type: string, format: date }, start_time: { type: string, example: '09:00:00' }, end_time: { type: string, example: '11:00:00' }, location: { type: string }, seats: { type: integer, minimum: 1 } }
+    UserIdRequest:
+      type: object
+      required: [user_id]
+      properties: { user_id: { type: integer, minimum: 1 } }
+    DirectRegistrationRequest:
+      type: object
+      required: [user_id, event_id, full_name, email, phone_number]
+      properties:
+        user_id: { type: integer, minimum: 1 }
+        event_id: { type: integer, minimum: 1 }
+        full_name: { type: string }
+        email: { type: string, format: email }
+        phone_number: { type: string }
+        major: { type: string, nullable: true }
+        status: { type: string, enum: [active, cancelled] }
+    ErrorResponse:
+      type: object
+      properties: { success: { type: boolean, example: false }, message: { type: string }, errors: { type: object } }
+  responses:
+    NotFound: { description: Resource not found, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+    ValidationError: { description: Invalid request, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
