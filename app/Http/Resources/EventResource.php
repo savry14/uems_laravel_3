@@ -47,6 +47,9 @@ class EventResource extends JsonResource
             return $this->image;
         }
 
-        return asset('storage/'.ltrim($this->image, '/'));
+        // Serve uploaded media through the API so Flutter Web receives the
+        // application's CORS headers instead of relying on the public storage
+        // symlink being exposed by the hosting server.
+        return url('/api/media/'.ltrim($this->image, '/'));
     }
 }

@@ -267,7 +267,13 @@ class NumEventsApiTest extends TestCase
 
         $this->assertNotNull($firstStoredPath);
         Storage::disk('public')->assertExists($firstStoredPath);
-        $this->assertStringEndsWith('/storage/'.$firstStoredPath, (string) $createResponse->json('data.image'));
+        $firstUrl = (string) $createResponse->json('data.image');
+        $this->assertStringEndsWith('/api/media/'.$firstStoredPath, $firstUrl);
+
+        $mediaPath = parse_url($firstUrl, PHP_URL_PATH);
+        $this->get((string) $mediaPath, ['Origin' => 'http://localhost:5173'])
+            ->assertOk()
+            ->assertHeader('Access-Control-Allow-Origin', '*');
 
         $secondImage = UploadedFile::fake()->createWithContent('poster2.png', $pngBytes);
         $updateResponse = $this->post("/api/events/{$eventId}", $this->eventPayload([
