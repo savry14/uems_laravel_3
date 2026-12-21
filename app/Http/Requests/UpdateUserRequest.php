@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -14,10 +15,16 @@ class UpdateUserRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
-        $this->merge([
+        $merge = [
             'name' => is_string($this->name) ? trim($this->name) : $this->name,
             'email' => is_string($this->email) ? mb_strtolower(trim($this->email)) : $this->email,
-        ]);
+        ];
+
+        if (is_string($this->role)) {
+            $merge['role'] = mb_strtolower(trim($this->role));
+        }
+
+        $this->merge($merge);
     }
 
     /**
@@ -35,6 +42,7 @@ class UpdateUserRequest extends FormRequest
                 Rule::unique('users', 'email')->ignore($this->route('id')),
             ],
             'password' => ['nullable', 'string', 'min:8', 'confirmed'],
+            'role' => ['nullable', 'string', Rule::in(User::ROLES)],
             'profile_picture' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'remove_profile_picture' => ['nullable', 'boolean'],
         ];
