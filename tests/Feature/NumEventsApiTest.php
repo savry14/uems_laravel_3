@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\ApiToken;
 use App\Models\Event;
 use App\Models\Registration;
 use App\Models\User;
@@ -15,8 +16,17 @@ class NumEventsApiTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_users_can_be_created_retrieved_and_updated_without_authentication(): void
+    private function adminToken(): string
     {
+        $admin = User::factory()->admin()->create();
+
+        return ApiToken::issueFor($admin);
+    }
+
+    public function test_users_can_be_created_retrieved_and_updated_with_admin_auth(): void
+    {
+        $adminToken = $this->adminToken();
+
         $response = $this->postJson('/api/register', [
             'name' => 'Sokha Dara',
             'email' => 'sokha@example.test',
@@ -26,7 +36,7 @@ class NumEventsApiTest extends TestCase
 
         $userId = $response->assertCreated()
             ->assertJsonPath('data.email', 'sokha@example.test')
-            ->assertJsonMissingPath('data.role')
+            ->assertJsonPath('data.role', User::ROLE_STUDENT)
             ->assertJsonMissingPath('data.email_verified_at')
             ->json('data.id');
 
@@ -41,10 +51,10 @@ class NumEventsApiTest extends TestCase
             ->assertJsonPath('success', false)
             ->assertJsonPath('errors.email.0', 'The email has already been taken.');
 
-        $this->getJson('/api/users')->assertOk()->assertJsonPath('data.users.0.id', $userId);
-        $this->getJson("/api/users/{$userId}")->assertOk()->assertJsonPath('data.id', $userId);
+        $this->withToken($adminToken)->getJson('/api/users')->assertOk();
+        $this->withToken($adminToken)->getJson("/api/users/{$userId}")->assertOk()->assertJsonPath('data.id', $userId);
 
-        $this->putJson("/api/users/{$userId}", [
+        $this->withToken($adminToken)->putJson("/api/users/{$userId}", [
             'name' => 'Sokha Updated',
             'email' => 'sokha.updated@example.test',
             'password' => 'newpassword123',
@@ -54,7 +64,7 @@ class NumEventsApiTest extends TestCase
         $this->assertTrue(Hash::check('newpassword123', User::query()->findOrFail($userId)->password));
 
         // Update without password keeps existing password intact.
-        $this->putJson("/api/users/{$userId}", [
+        $this->withToken($adminToken)->putJson("/api/users/{$userId}", [
             'name' => 'Sokha Kept Password',
             'email' => 'sokha.updated@example.test',
         ])->assertOk()
@@ -64,17 +74,18 @@ class NumEventsApiTest extends TestCase
         $this->assertTrue(Hash::check('newpassword123', User::query()->findOrFail($userId)->password));
 
         // Create user via /api/users and delete user via DELETE /api/users/{id}.
-        $createdId = $this->postJson('/api/users', [
+        $createdId = $this->withToken($adminToken)->postJson('/api/users', [
             'name' => 'Managed User',
             'email' => 'managed@example.test',
             'password' => 'password123',
             'password_confirmation' => 'password123',
         ])->assertCreated()
+            ->assertJsonPath('data.role', User::ROLE_STUDENT)
             ->assertJsonMissingPath('data.password')
             ->json('data.id');
 
-        $this->deleteJson("/api/users/{$createdId}")->assertOk();
-        $this->getJson("/api/users/{$createdId}")->assertNotFound();
+        $this->withToken($adminToken)->deleteJson("/api/users/{$createdId}")->assertOk();
+        $this->withToken($adminToken)->getJson("/api/users/{$createdId}")->assertNotFound();
     }
 
     public function test_user_profile_picture_can_be_uploaded_served_replaced_and_removed(): void
@@ -85,9 +96,11 @@ class NumEventsApiTest extends TestCase
             'name' => 'Sokha Chan',
             'email' => 'sokha.avatar@example.test',
         ]);
+        $userToken = ApiToken::issueFor($user);
+        $adminToken = $this->adminToken();
 
         // Default profile_picture is null.
-        $this->getJson("/api/users/{$user->id}")
+        $this->withToken($userToken)->getJson("/api/users/{$user->id}")
             ->assertOk()
             ->assertJsonPath('data.profile_picture', null);
 
@@ -95,7 +108,7 @@ class NumEventsApiTest extends TestCase
         $firstAvatar = UploadedFile::fake()->createWithContent('avatar1.png', $pngBytes);
 
         // Upload profile picture via multipart/form-data.
-        $uploadResponse = $this->post(
+        $uploadResponse = $this->withToken($userToken)->post(
             "/api/users/{$user->id}/profile-picture",
             ['profile_picture' => $firstAvatar],
             ['Accept' => 'application/json']
@@ -118,12 +131,12 @@ class NumEventsApiTest extends TestCase
             ->assertHeader('Access-Control-Allow-Origin', '*');
 
         // Re-fetching user profile still returns the uploaded URL.
-        $this->getJson("/api/users/{$user->id}")
+        $this->withToken($userToken)->getJson("/api/users/{$user->id}")
             ->assertOk()
             ->assertJsonPath('data.profile_picture', $firstUrl);
 
         // Updating name/email preserves the existing profile picture.
-        $this->putJson("/api/users/{$user->id}", [
+        $this->withToken($userToken)->putJson("/api/users/{$user->id}", [
             'name' => 'Sokha Updated',
             'email' => 'sokha.avatar@example.test',
         ])->assertOk()
@@ -131,7 +144,7 @@ class NumEventsApiTest extends TestCase
 
         // Replacing profile picture deletes the old file and stores the new one.
         $secondAvatar = UploadedFile::fake()->createWithContent('avatar2.png', $pngBytes);
-        $replaceResponse = $this->post(
+        $replaceResponse = $this->withToken($userToken)->post(
             "/api/users/{$user->id}/profile-picture",
             ['profile_picture' => $secondAvatar],
             ['Accept' => 'application/json']
@@ -146,7 +159,7 @@ class NumEventsApiTest extends TestCase
 
         // Reject invalid file types and oversized uploads.
         $invalidFile = UploadedFile::fake()->create('document.pdf', 10, 'application/pdf');
-        $this->post(
+        $this->withToken($userToken)->post(
             "/api/users/{$user->id}/profile-picture",
             ['profile_picture' => $invalidFile],
             ['Accept' => 'application/json']
@@ -154,7 +167,7 @@ class NumEventsApiTest extends TestCase
             ->assertJsonStructure(['errors' => ['profile_picture']]);
 
         $oversizedFile = UploadedFile::fake()->createWithContent('huge.png', $pngBytes.str_repeat('a', 5200 * 1024));
-        $this->post(
+        $this->withToken($userToken)->post(
             "/api/users/{$user->id}/profile-picture",
             ['profile_picture' => $oversizedFile],
             ['Accept' => 'application/json']
@@ -165,7 +178,7 @@ class NumEventsApiTest extends TestCase
         $this->getJson('/api/media/../.env')->assertNotFound();
 
         // Removing profile picture deletes the file and resets profile_picture to null.
-        $this->deleteJson("/api/users/{$user->id}/profile-picture")
+        $this->withToken($userToken)->deleteJson("/api/users/{$user->id}/profile-picture")
             ->assertOk()
             ->assertJsonPath('data.profile_picture', null);
 
@@ -174,7 +187,7 @@ class NumEventsApiTest extends TestCase
 
         // Upload via POST /api/users/{id} multipart update and verify deleteUser cleans it up.
         $thirdAvatar = UploadedFile::fake()->createWithContent('avatar3.png', $pngBytes);
-        $this->post("/api/users/{$user->id}", [
+        $this->withToken($userToken)->post("/api/users/{$user->id}", [
             'name' => 'Sokha Multipart',
             'email' => 'sokha.avatar@example.test',
             'profile_picture' => $thirdAvatar,
@@ -184,7 +197,7 @@ class NumEventsApiTest extends TestCase
         $this->assertNotNull($thirdStoredPath);
         Storage::disk('public')->assertExists($thirdStoredPath);
 
-        $this->deleteJson("/api/users/{$user->id}")->assertOk();
+        $this->withToken($adminToken)->deleteJson("/api/users/{$user->id}")->assertOk();
         Storage::disk('public')->assertMissing($thirdStoredPath);
     }
 
@@ -209,8 +222,8 @@ class NumEventsApiTest extends TestCase
             ->assertJsonPath('message', 'Login successful')
             ->assertJsonPath('data.id', $userId)
             ->assertJsonPath('data.email', 'dara@example.test')
-            ->assertJsonMissingPath('data.token')
-            ->assertJsonMissingPath('data.role')
+            ->assertJsonPath('data.role', User::ROLE_STUDENT)
+            ->assertJsonStructure(['token'])
             ->assertJsonMissingPath('data.email_verified_at');
 
         $this->postJson('/api/login', [
@@ -232,22 +245,24 @@ class NumEventsApiTest extends TestCase
             ->assertJsonStructure(['errors' => ['email', 'password']]);
     }
 
-    public function test_event_crud_is_public_and_validated(): void
+    public function test_event_crud_requires_admin_and_is_validated(): void
     {
-        $eventId = $this->postJson('/api/events', $this->eventPayload())
+        $adminToken = $this->adminToken();
+
+        $eventId = $this->withToken($adminToken)->postJson('/api/events', $this->eventPayload())
             ->assertCreated()
             ->assertJsonPath('data.title', 'API Testing Workshop')
             ->json('data.id');
 
-        $this->putJson("/api/events/{$eventId}", $this->eventPayload(['title' => 'Updated API Workshop']))
+        $this->withToken($adminToken)->putJson("/api/events/{$eventId}", $this->eventPayload(['title' => 'Updated API Workshop']))
             ->assertOk()
             ->assertJsonPath('data.title', 'Updated API Workshop');
 
         $this->getJson("/api/events/{$eventId}")->assertOk()->assertJsonPath('data.id', $eventId);
-        $this->deleteJson("/api/events/{$eventId}")->assertOk();
+        $this->withToken($adminToken)->deleteJson("/api/events/{$eventId}")->assertOk();
         $this->getJson("/api/events/{$eventId}")->assertNotFound();
 
-        $this->postJson('/api/events', ['title' => 'Incomplete'])
+        $this->withToken($adminToken)->postJson('/api/events', ['title' => 'Incomplete'])
             ->assertUnprocessable()
             ->assertJsonStructure(['errors' => ['category', 'description', 'date', 'start_time', 'end_time', 'location', 'seats']]);
     }
@@ -255,11 +270,12 @@ class NumEventsApiTest extends TestCase
     public function test_event_image_can_be_uploaded_replaced_and_deleted(): void
     {
         Storage::fake('public');
+        $adminToken = $this->adminToken();
 
         $pngBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
         $firstImage = UploadedFile::fake()->createWithContent('poster1.png', $pngBytes);
 
-        $createResponse = $this->post('/api/events', $this->eventPayload(['image' => $firstImage]), ['Accept' => 'application/json']);
+        $createResponse = $this->withToken($adminToken)->post('/api/events', $this->eventPayload(['image' => $firstImage]), ['Accept' => 'application/json']);
         $createResponse->assertCreated();
 
         $eventId = $createResponse->json('data.id');
@@ -276,7 +292,7 @@ class NumEventsApiTest extends TestCase
             ->assertHeader('Access-Control-Allow-Origin', '*');
 
         $secondImage = UploadedFile::fake()->createWithContent('poster2.png', $pngBytes);
-        $updateResponse = $this->post("/api/events/{$eventId}", $this->eventPayload([
+        $updateResponse = $this->withToken($adminToken)->post("/api/events/{$eventId}", $this->eventPayload([
             'title' => 'Updated With New Poster',
             'image' => $secondImage,
         ]), ['Accept' => 'application/json']);
@@ -288,11 +304,11 @@ class NumEventsApiTest extends TestCase
         Storage::disk('public')->assertExists($secondStoredPath);
 
         $invalidFile = UploadedFile::fake()->create('notes.pdf', 10, 'application/pdf');
-        $this->post('/api/events', $this->eventPayload(['image' => $invalidFile]), ['Accept' => 'application/json'])
+        $this->withToken($adminToken)->post('/api/events', $this->eventPayload(['image' => $invalidFile]), ['Accept' => 'application/json'])
             ->assertUnprocessable()
             ->assertJsonStructure(['errors' => ['image']]);
 
-        $this->deleteJson("/api/events/{$eventId}")->assertOk();
+        $this->withToken($adminToken)->deleteJson("/api/events/{$eventId}")->assertOk();
         Storage::disk('public')->assertMissing($secondStoredPath);
     }
 
@@ -316,21 +332,23 @@ class NumEventsApiTest extends TestCase
     {
         $user = User::factory()->create();
         $otherUser = User::factory()->create();
+        $userToken = ApiToken::issueFor($user);
+        $otherToken = ApiToken::issueFor($otherUser);
         $event = Event::factory()->create(['seats' => 1]);
 
-        $this->postJson("/api/events/{$event->id}/register", ['user_id' => $user->id])
+        $this->withToken($userToken)->postJson("/api/events/{$event->id}/register", ['user_id' => $user->id])
             ->assertCreated()->assertJsonPath('data.status', Registration::STATUS_ACTIVE);
-        $this->postJson("/api/events/{$event->id}/register", ['user_id' => $user->id])
+        $this->withToken($userToken)->postJson("/api/events/{$event->id}/register", ['user_id' => $user->id])
             ->assertConflict()->assertJsonPath('message', 'You are already registered for this event');
 
         $registration = Registration::query()->firstOrFail();
-        $this->patchJson("/api/registrations/{$registration->id}/cancel", ['user_id' => $otherUser->id])
+        $this->withToken($otherToken)->patchJson("/api/registrations/{$registration->id}/cancel", ['user_id' => $otherUser->id])
             ->assertForbidden()->assertJsonPath('message', 'The submitted user does not own this registration');
-        $this->patchJson("/api/registrations/{$registration->id}/cancel", ['user_id' => $user->id])
+        $this->withToken($userToken)->patchJson("/api/registrations/{$registration->id}/cancel", ['user_id' => $user->id])
             ->assertOk()->assertJsonPath('data.status', Registration::STATUS_CANCELLED);
-        $this->postJson("/api/events/{$event->id}/register", ['user_id' => $user->id])
+        $this->withToken($userToken)->postJson("/api/events/{$event->id}/register", ['user_id' => $user->id])
             ->assertOk()->assertJsonPath('message', 'Registration reactivated successfully');
-        $this->postJson("/api/events/{$event->id}/register", ['user_id' => $otherUser->id])
+        $this->withToken($otherToken)->postJson("/api/events/{$event->id}/register", ['user_id' => $otherUser->id])
             ->assertConflict()->assertJsonPath('message', 'The event is already full');
     }
 
@@ -338,38 +356,41 @@ class NumEventsApiTest extends TestCase
     {
         $owner = User::factory()->create();
         $otherUser = User::factory()->create();
+        $adminToken = $this->adminToken();
         $registration = Registration::factory()->for($owner)->for(Event::factory())->create();
 
-        $this->getJson("/api/registrations?user_id={$owner->id}&status=upcoming")
+        $this->withToken($adminToken)->getJson("/api/registrations?user_id={$owner->id}&status=upcoming")
             ->assertOk()
             ->assertJsonPath('data.pagination.total', 1)
             ->assertJsonPath('data.registrations.0.id', $registration->id);
-        $this->getJson("/api/registrations?user_id={$otherUser->id}")
+        $this->withToken($adminToken)->getJson("/api/registrations?user_id={$otherUser->id}")
             ->assertOk()->assertJsonPath('data.pagination.total', 0);
     }
 
     public function test_completed_events_and_invalid_registration_requests_are_rejected(): void
     {
         $user = User::factory()->create();
+        $userToken = ApiToken::issueFor($user);
         $event = Event::factory()->completed()->create();
         $registration = Registration::factory()->for($user)->for($event)->create();
 
-        $this->postJson("/api/events/{$event->id}/register", ['user_id' => $user->id])
+        $this->withToken($userToken)->postJson("/api/events/{$event->id}/register", ['user_id' => $user->id])
             ->assertBadRequest()->assertJsonPath('message', 'This event has already ended and is no longer open for registration');
-        $this->patchJson("/api/registrations/{$registration->id}/cancel", ['user_id' => $user->id])
+        $this->withToken($userToken)->patchJson("/api/registrations/{$registration->id}/cancel", ['user_id' => $user->id])
             ->assertBadRequest()->assertJsonPath('message', 'Completed events cannot be cancelled');
-        $this->postJson('/api/events/1/register', [])->assertUnprocessable()->assertJsonStructure(['errors' => ['user_id']]);
+        $this->withToken($userToken)->postJson('/api/events/999999/register', [])->assertNotFound();
     }
 
     public function test_registrations_support_full_crud_and_participant_fields(): void
     {
+        $adminToken = $this->adminToken();
         $user = User::factory()->create(['name' => 'Rithy Sok', 'email' => 'rithy@example.test']);
         $otherUser = User::factory()->create();
         $event = Event::factory()->create(['seats' => 5]);
         $secondEvent = Event::factory()->create(['seats' => 5]);
 
         // Create registration with required participant fields and optional major omitted.
-        $createdResponse = $this->postJson('/api/registrations', [
+        $createdResponse = $this->withToken($adminToken)->postJson('/api/registrations', [
             'user_id' => $user->id,
             'event_id' => $event->id,
             'full_name' => 'Rithy Sok',
@@ -386,7 +407,7 @@ class NumEventsApiTest extends TestCase
         $registrationId = (int) $createdResponse->json('data.id');
 
         // Duplicate active registration for same user + event is rejected with 409.
-        $this->postJson('/api/registrations', [
+        $this->withToken($adminToken)->postJson('/api/registrations', [
             'user_id' => $user->id,
             'event_id' => $event->id,
             'full_name' => 'Rithy Sok',
@@ -395,7 +416,7 @@ class NumEventsApiTest extends TestCase
         ])->assertConflict();
 
         // List all registrations without passing user_id.
-        $this->postJson('/api/registrations', [
+        $this->withToken($adminToken)->postJson('/api/registrations', [
             'user_id' => $otherUser->id,
             'event_id' => $event->id,
             'full_name' => 'Dara Chan',
@@ -404,18 +425,18 @@ class NumEventsApiTest extends TestCase
             'major' => 'Computer Science',
         ])->assertCreated();
 
-        $this->getJson('/api/registrations')
+        $this->withToken($adminToken)->getJson('/api/registrations')
             ->assertOk()
             ->assertJsonPath('data.pagination.total', 2);
 
         // View individual registration details.
-        $this->getJson("/api/registrations/{$registrationId}")
+        $this->withToken($adminToken)->getJson("/api/registrations/{$registrationId}")
             ->assertOk()
             ->assertJsonPath('data.id', $registrationId)
             ->assertJsonPath('data.event.id', $event->id);
 
         // Update registration details and move to another event.
-        $this->putJson("/api/registrations/{$registrationId}", [
+        $this->withToken($adminToken)->putJson("/api/registrations/{$registrationId}", [
             'user_id' => $user->id,
             'event_id' => $secondEvent->id,
             'full_name' => 'Rithy Sok Updated',
@@ -429,13 +450,13 @@ class NumEventsApiTest extends TestCase
             ->assertJsonPath('data.event_id', $secondEvent->id);
 
         // Validation error on missing required fields.
-        $this->postJson('/api/registrations', [])
+        $this->withToken($adminToken)->postJson('/api/registrations', [])
             ->assertUnprocessable()
             ->assertJsonStructure(['errors' => ['user_id', 'event_id', 'full_name', 'email', 'phone_number']]);
 
         // Delete registration.
-        $this->deleteJson("/api/registrations/{$registrationId}")->assertOk();
-        $this->getJson("/api/registrations/{$registrationId}")->assertNotFound();
+        $this->withToken($adminToken)->deleteJson("/api/registrations/{$registrationId}")->assertOk();
+        $this->withToken($adminToken)->getJson("/api/registrations/{$registrationId}")->assertNotFound();
     }
 
     /**
@@ -447,7 +468,7 @@ class NumEventsApiTest extends TestCase
         return array_replace([
             'title' => 'API Testing Workshop',
             'category' => 'Workshop',
-            'description' => 'An event created through the public API test.',
+            'description' => 'An event created through the API test.',
             'date' => now()->addDays(10)->toDateString(),
             'start_time' => '09:00:00',
             'end_time' => '11:00:00',

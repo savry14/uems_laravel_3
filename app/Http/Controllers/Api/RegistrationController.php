@@ -13,6 +13,7 @@ use App\Models\Registration;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class RegistrationController extends ApiController
@@ -30,7 +31,19 @@ class RegistrationController extends ApiController
             ]);
 
         if (! empty($validated['user_id'])) {
-            $query->where('user_id', (int) $validated['user_id']);
+            $requestedUserId = (int) $validated['user_id'];
+            /** @var User|null $actor */
+            $actor = $request->user();
+            if ($actor && ! $actor->isAdmin() && $requestedUserId !== (int) $actor->id) {
+                return $this->errorResponse('Forbidden: you can only view your own registrations', 403);
+            }
+            $query->where('user_id', $requestedUserId);
+        } else {
+            /** @var User|null $actor */
+            $actor = $request->user();
+            if ($actor && ! $actor->isAdmin()) {
+                $query->where('user_id', (int) $actor->id);
+            }
         }
 
         if (! empty($validated['event_id'])) {
@@ -75,7 +88,7 @@ class RegistrationController extends ApiController
         );
     }
 
-    public function show(int $id): JsonResponse
+    public function show(Request $request, int $id): JsonResponse
     {
         $registration = Registration::query()
             ->with([
@@ -88,6 +101,12 @@ class RegistrationController extends ApiController
             return $this->errorResponse('Registration not found', 404);
         }
 
+        /** @var User|null $actor */
+        $actor = $request->user();
+        if ($actor && ! $actor->isAdmin() && (int) $registration->user_id !== (int) $actor->id) {
+            return $this->errorResponse('Forbidden: you can only view your own registration', 403);
+        }
+
         return $this->successResponse(
             (new RegistrationResource($registration))->resolve(),
             'Registration retrieved successfully'
@@ -97,7 +116,15 @@ class RegistrationController extends ApiController
     public function store(StoreRegistrationRequest $request, int $id): JsonResponse
     {
         $validated = $request->validated();
-        $userId = (int) $validated['user_id'];
+        /** @var User|null $actor */
+        $actor = $request->user();
+        $userId = isset($validated['user_id'])
+            ? (int) $validated['user_id']
+            : (int) ($actor?->id ?? 0);
+
+        if ($actor && ! $actor->isAdmin() && $userId !== (int) $actor->id) {
+            return $this->errorResponse('Forbidden: you can only register for yourself', 403);
+        }
 
         $result = $this->createOrReactivateRegistration(
             userId: $userId,
@@ -254,9 +281,15 @@ class RegistrationController extends ApiController
 
     public function cancel(CancelRegistrationRequest $request, int $id): JsonResponse
     {
-        $userId = (int) $request->validated('user_id');
+        /** @var User|null $actor */
+        $actor = $request->user();
+        $isAdmin = $actor?->isAdmin() ?? false;
+        $requestedUserId = $request->validated('user_id');
+        $effectiveUserId = $requestedUserId !== null
+            ? (int) $requestedUserId
+            : (int) ($actor?->id ?? 0);
 
-        $result = DB::transaction(function () use ($userId, $id): array {
+        $result = DB::transaction(function () use ($actor, $isAdmin, $effectiveUserId, $id): array {
             $registration = Registration::query()
                 ->with('event')
                 ->whereKey($id)
@@ -267,8 +300,10 @@ class RegistrationController extends ApiController
                 return ['error' => true, 'status' => 404, 'message' => 'Registration not found'];
             }
 
-            if ((int) $registration->user_id !== $userId) {
-                return ['error' => true, 'status' => 403, 'message' => 'The submitted user does not own this registration'];
+            if (! $isAdmin) {
+                if ((int) $registration->user_id !== (int) ($actor?->id ?? 0) || (int) $registration->user_id !== $effectiveUserId) {
+                    return ['error' => true, 'status' => 403, 'message' => 'The submitted user does not own this registration'];
+                }
             }
 
             if ($registration->isCancelled()) {

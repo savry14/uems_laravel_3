@@ -11,10 +11,11 @@ class DatabaseSeeder extends Seeder
 
     /**
      * Perform essential database initialization.
-     *
-     * Application data is created exclusively through the API. Keep this
-     * seeder empty so `php artisan db:seed` never adds sample users, events,
-     * or registrations.
      */
-    public function run(): void {}
+    public function run(): void
+    {
+        $this->call([
+            AdminUserSeeder::class,
+        ]);
+    }
 }
